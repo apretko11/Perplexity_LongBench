@@ -163,11 +163,20 @@ def manifest_from_source(source_path: Path, cfg: dict, args) -> dict:
     """
     source = json.loads(source_path.read_text(encoding="utf-8"))
     original = source.get("settings", {})
-    if original.get("reference_policy") != "first":
-        raise ValueError("Source manifest must be original first-reference experiment")
-    if (source.get("version") != 2 or original.get("context_mode") != "common"
-            or original.get("common_context") != 4096):
-        raise ValueError("Source must be the completed version-2 common-4K manifest")
+    if source.get("source_kind") == "attention_skip_8k_20tpp":
+        if (
+            source.get("version") != 3
+            or original.get("reference_policy") != "best"
+            or original.get("common_context") != 8192
+            or original.get("examples_per_task") != 15
+        ):
+            raise ValueError("Invalid attention-skip campaign manifest")
+    else:
+        if original.get("reference_policy") != "first":
+            raise ValueError("Source manifest must be original first-reference experiment")
+        if (source.get("version") != 2 or original.get("context_mode") != "common"
+                or original.get("common_context") != 4096):
+            raise ValueError("Source must be the completed version-2 common-4K manifest")
 
     unchanged = (
         "owner", "model_prefix", "model_order", "model_offset", "limit_models",
@@ -466,6 +475,7 @@ def run_one(spec: dict, cases: list[dict], args, out: Path) -> dict:
         else:
             lm, tok, digest = load_model(spec, args.dtype, args.device)
 
+        lm.config.use_cache = False
         num_layers = len(get_attention_layers(lm))
         skipped_indices = skip_last_attentions(
             lm,
