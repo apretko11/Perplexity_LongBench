@@ -1,18 +1,97 @@
 # LongBench Perplexity Harness
 
-This repository provides a small LongBench evaluation harness centered on **token-level negative log-likelihood (NLL) and perplexity (PPL)** for Hugging Face causal language models.
+A reproducible evaluation harness for **token-level negative log-likelihood (NLL) and perplexity (PPL)** on LongBench using Hugging Face causal language models. The repository also contains frozen **Celerity attention-dropout evaluation campaigns**, an **inference-time attention-layer-skipping experiment**, and associated analyses.
 
-The main goal is to use perplexity-related measurements as signals for **workload / task complexity**, rather than to reproduce the official LongBench leaderboard.
+The main goal is to study likelihood, workload/task difficulty, evaluation-context effects, and the robustness of attention-dropout-trained checkpoints. **This is not the official LongBench generation-accuracy leaderboard:** teacher-forced gold-answer PPL and generated-answer self-PPL are not measures of answer correctness.
 
-The repository currently has three scripts:
+## Main scripts
 
 | Script | Purpose |
 |---|---|
-| `longbench_perplexity.py` | Measure perplexity on LongBench text or gold answers |
-| `generate_longbench.py` | Generate answers from LongBench prompts |
-| `generated_perplexity.py` | Measure self-perplexity of the exact generated answer tokens |
+| `longbench_perplexity.py` | Full-text and gold-answer conditional perplexity; supports `first`, `all`, and `best` reference policies |
+| `generate_longbench.py` | Generate answers from task-specific LongBench prompts, retaining exact generated token IDs and context traces |
+| `generated_perplexity.py` | Score the exact generated-answer tokens under their verified generation contexts |
+| `verify_longbench_results.py` | Audit saved example/reference results against aggregate NLL/PPL |
+| `benchmark_celerity_longbench_v2.py` | Frozen Celerity batch evaluation with the original first-reference policy |
+| `benchmark_celerity_longbench_v3.py` | Frozen Celerity batch evaluation with best-reference selection |
+| `benchmark_celerity_attention_skip.py` | Best-reference evaluation while skipping self-attention in the final transformer layers |
+| `attention_skip.py` | Implement the attention bypass for converted Celerity models |
+| `prepare_attention_skip_8k.py` | Prepare the frozen 8K attention-skipping campaign manifest |
 
-This is **not** the official LongBench generation evaluator. Official LongBench evaluation generates answers and scores correctness against references using task-specific metrics. This harness instead focuses on model likelihood, NLL, and perplexity.
+`run_best_reference_campaign.sh` and `run_attention_skip_8k.sh` are the respective batch-launch scripts. Review their settings and manifests before running them: they can launch substantial GPU evaluations.
+
+## Repository organization
+
+| Location | Contents |
+|---|---|
+| `experiments/` | Frozen campaign manifests and experiment-specific state/configuration |
+| `results/` | Evaluation outputs, per-example records, summaries, diagnostic analysis data, and smoke-test artifacts |
+| `reports/` | Figures, summary CSVs, and research-facing analysis outputs |
+| `analysis/` | Context/dropout analyses; `analysis/attention_skip/` contains the attention-skipping plotting scripts |
+| `tests/` | Offline and regression tests for scoring, benchmarking, verification, and attention skipping |
+| `docs/` | Historical Celerity pilot and best-reference setup notes (some commands target earlier repository versions) |
+| `Archive/` | Superseded script/README versions and one-time migration utilities retained for provenance |
+
+### Frozen Celerity LongBench campaigns
+
+The campaign manifests record the selected model checkpoints/revisions, evaluation settings, and sampled examples. These are **manifest cohort counts**; the presence of a model in a manifest alone does not prove its evaluation finished successfully. Consult the corresponding result summaries and status fields for completion audits.
+
+| Manifest directory under `experiments/` | Models | Evaluation context | Examples per task | Reference policy | Driver |
+|---|---:|---:|---:|---|---|
+| `celerity_pilot10_4k` | 10 | 4,096 | 5 | `first` | V2 |
+| `celerity_all_4k_bf16` | 189 | 4,096 | 5 | `first` | V2 |
+| `celerity_all_4k_a6000_bf16` | 189 | 4,096 | 5 | `first` | V2 |
+| `celerity_all_8k_bf16` | 168 | 8,192 | 5 | `first` | V2 |
+| `celerity_all_16k_bf16` | 21 | 16,384 | 5 | `first` | V2 |
+| `celerity_all_4k_bestref_bf16` | 189 | 4,096 | 5 | `best` | V3 |
+| `celerity_all_8k_bestref_bf16` | 168 | 8,192 | 5 | `best` | V3 |
+| `celerity_all_16k_bestref_bf16` | 21 | 16,384 | 5 | `best` | V3 |
+
+The 4K, 8K, and 16K full BF16 campaigns use a common evaluation context within each cohort. The pilot uses FP16; the other listed campaigns use BF16. The separate A6000 4K manifest is retained because it is a frozen source for later campaigns.
+
+### Reference-selection policies and comparability
+
+In gold-answer (`--mode answer`) scoring, LongBench examples can supply multiple valid reference answers:
+
+- **`first`** (the default for `longbench_perplexity.py`): use the first reference, `answers[0]`.
+- **`all`**: score all distinct available references and aggregate their scores. The main aggregate is token-weighted; supplementary example-macro statistics are reported separately.
+- **`best`**: independently score each **distinct, nonempty** reference, then select the one with **minimum mean NLL per scored answer token** for that example and model/evaluation. Exact ties select the earliest reference. Aggregate only the selected reference's NLL and token count.
+
+**Important:** `best` is an *oracle-style* reference-selection policy, not generated-answer accuracy. Different checkpoints, contexts, or attention-skip settings may select different answers and therefore different target-token counts, even when the underlying LongBench examples are frozen. Interpret cross-model PPL differences with this caveat; for fixed-target paired comparisons, use a consistent reference policy/target across conditions.
+
+### Attention-layer-skipping experiment (8K, 20 tokens/parameter)
+
+The frozen campaign in [`experiments/attention_skip_8k_20tpp/manifest.json`](experiments/attention_skip_8k_20tpp/manifest.json) uses **12 Celerity checkpoints**: three model sizes (271M, 504M, 906M) and four training-time attention-dropout variants per size (`ad=0.0`, `0.2-ILD`, `0.4-ILD`, `0.8-ILD`). The nonzero-dropout variants use **increasing layer dropout (ILD)**.
+
+- Transformer layer counts: **13 / 17 / 23** for 271M / 504M / 906M, respectively.
+- Skip **0 through all layers** for each checkpoint, progressively bypassing self-attention starting at the final transformer layer. Feed-forward networks and residual connections remain intact; model KV caching is disabled for this teacher-forced experiment.
+- Evaluation: **8,192-token context, BF16**, 16 LongBench tasks × 15 frozen examples per task (**240 examples per checkpoint/skip setting**), and the `best` reference policy.
+- **224/224 model × skip-count evaluations completed**, representing 53,760 model/example evaluations across skip settings.
+- The experiment measures **conditional PPL and evaluation wall time**, not generation correctness or end-to-end autoregressive decoding latency. Reported speedups based on `evaluation_seconds` exclude model-loading time.
+
+The code and outputs are organized as follows:
+
+| Path | Purpose |
+|---|---|
+| `run_attention_skip_8k.sh` | Campaign launcher |
+| `benchmark_celerity_attention_skip.py` / `attention_skip.py` | Evaluation driver / attention-bypass implementation |
+| `results/attention_skip_8k_20tpp/skip000/` … `skip023/` | Per-skip summaries and per-model task/example JSONL records |
+| `analysis/analyze_attention_skip_8k.py` | Analysis of attention-skipping results |
+| `analysis/attention_skip/plot_attention_skip_absolute_relative.py` | Absolute and relative PPL plots |
+| `analysis/attention_skip/plot_attention_skip_normalized_depth_and_speedup.py` | Normalized-depth and evaluation-speedup plots |
+| `reports/attention_skip_8k_20tpp/` | Figures and skip-threshold summary |
+
+Generated report outputs in [`reports/attention_skip_8k_20tpp/`](reports/attention_skip_8k_20tpp/):
+
+| Output | What it shows |
+|---|---|
+| [`attention_skip_absolute.png`](reports/attention_skip_8k_20tpp/attention_skip_absolute.png) | Absolute LongBench PPL versus final attention layers skipped; full and practical skip ranges |
+| [`attention_skip_relative_ad0.png`](reports/attention_skip_8k_20tpp/attention_skip_relative_ad0.png) | Percentage PPL increase relative to the **same-size `ad=0.0`, zero-skip** baseline |
+| [`attention_skip_relative_percentage_layers.png`](reports/attention_skip_8k_20tpp/attention_skip_relative_percentage_layers.png) | Percentage PPL increase versus **percentage of layers skipped**, with full and practical ranges |
+| [`attention_skip_speedup_vs_ppl.png`](reports/attention_skip_8k_20tpp/attention_skip_speedup_vs_ppl.png) | Evaluation speedup versus PPL increase; speedup is relative to **the same checkpoint at zero skips**, while the PPL increase uses the same-size `ad=0.0`, zero-skip baseline |
+| [`attention_skip_thresholds.csv`](reports/attention_skip_8k_20tpp/attention_skip_thresholds.csv) | Maximum skips within 10%, 25%, 50%, and 100% PPL increase **relative to each checkpoint's own zero-skip PPL** |
+
+**Main observation:** Higher training-time attention dropout, especially `ad=0.8-ILD`, generally increases tolerance to skipping final-layer attention within this experiment. At a 10% PPL-increase threshold relative to each checkpoint's own zero-skip baseline, the allowable skips for `ad=0.0` versus `ad=0.8-ILD` were **2 versus 4** (271M), **2 versus 5** (504M), and **3 versus 7** (906M). This is evidence about *this final-layer attention-bypass method*, not a general claim about every form of sparsification.
 
 ---
 
@@ -69,6 +148,9 @@ The default `--reference-policy first` scores the same fixed `answers[0]` for ev
 `example_macro_perplexity` first average normalized NLL across references within
 each example, then average across examples. The latter are supplementary
 reference-formulation diagnostics, **not** measures of generated answer accuracy.
+`--reference-policy best` selects the distinct nonempty reference with the lowest
+**mean NLL per scored token**, separately for each example and evaluation. See
+[Reference-selection policies and comparability](#reference-selection-policies-and-comparability).
 
 When `--output-jsonl results/example.jsonl` is supplied, detailed per-example
 records are also written to `results/example_examples.jsonl`. Use
@@ -204,8 +286,8 @@ Each output row now includes a compact `generation_trace` containing the
 prompt-token SHA256 and, per chunk, the exact input token checksum,
 original-prompt head/tail spans, retained generated-history span, and
 new-token indices. These spans reconstruct the *actual input IDs* passed
-to `model.generate()` without storing those long IDs repeatedly. Step 3 will
-use `reconstruct_generation_context` and verify the checksum. The original
+to `model.generate()` without storing those long IDs repeatedly. The traced
+scorer uses `reconstruct_generation_context` and verifies the checksum. The original
 four-value return from `generate_answer()` remains supported.
 
 `generated_perplexity.py` now accepts the Step 2 trace format and verifies
@@ -720,6 +802,4 @@ microsoft/Phi-3-mini-4k-instruct
 
 All three ran successfully on ROCm with `--dtype float16`.
 
-The intended model range for the current project is approximately 271M–3B parameters, with Phi-3-mini-4k-instruct also used as a larger instruction-model validation case.
-
-Larger 7B+ models may require more careful memory handling and are outside the current scope.
+For the Celerity research campaigns, refer to the frozen manifest cohorts and attention-skipping configurations documented above. Supported model size and evaluation context depend on available GPU memory; larger checkpoints may require more careful memory management.

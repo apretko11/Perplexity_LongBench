@@ -1,0 +1,68 @@
+ATTENTION DROPOUT: TASK-LEVEL LONGBENCH RESULTS (16K)
+
+SUMMARY
+
+For 906M, attention dropout 0.2 vs. no dropout improves pooled gold-answer PPL (-2.78%) and task-balanced PPL (-17.37%). Large task-level gains include Passage Retrieval (-71.14%), TriviaQA (-33.74%), and Musique (-33.63%). Smaller models show mixed results: 271M pooled -2.01% versus task-balanced +16.76%, and 504M pooled +1.18% versus task-balanced +3.86%. In particular, TREC worsens for 271M (+161.92%) and 504M (+159.54%), while Passage Count worsens strongly for 271M (+263.74%).
+
+Pooled perplexity weights each task by its gold-answer token count; task-balanced perplexity assigns equal weight to all 16 tasks in per-token negative log-likelihood space. Short-answer tasks can therefore matter much more to the balanced metric. These are descriptive results from five examples per task, evaluating the first reference answer rather than free-generation accuracy.
+
+================================================================
+RAW TERMINAL OUTPUT — analysis/dropout_task_breakdown.py
+================================================================
+
+
+============================================================
+271M | AD 0.2 vs. AD 0.0 | 16K
+============================================================
+
+Five tasks benefiting most:
+  multifieldqa_en             -11.52%
+  narrativeqa                  -8.06%
+  multi_news                   -7.18%
+  hotpotqa                     -6.42%
+  2wikimqa                     -6.42%
+
+Five tasks benefiting least:
+  lcc                         +12.73%
+  triviaqa                    +18.78%
+  passage_retrieval_en        +41.41%
+  trec                       +161.92%
+  passage_count              +263.74%
+
+============================================================
+504M | AD 0.2 vs. AD 0.0 | 16K
+============================================================
+
+Five tasks benefiting most:
+  passage_retrieval_en        -41.70%
+  musique                     -35.26%
+  repobench-p                 -21.97%
+  hotpotqa                     -8.06%
+  samsum                       +0.71%
+
+Five tasks benefiting least:
+  2wikimqa                    +12.78%
+  passage_count               +18.83%
+  qasper                      +22.06%
+  triviaqa                    +27.42%
+  trec                       +159.54%
+
+============================================================
+906M | AD 0.2 vs. AD 0.0 | 16K
+============================================================
+
+Five tasks benefiting most:
+  passage_retrieval_en        -71.14%
+  triviaqa                    -33.74%
+  musique                     -33.63%
+  narrativeqa                 -29.35%
+  2wikimqa                    -24.04%
+
+Five tasks benefiting least:
+  gov_report                   -1.45%
+  trec                         +0.17%
+  samsum                       +1.57%
+  multifieldqa_en              +6.35%
+  passage_count                +7.08%
+
+Saved: /home/alexanderpretko/Perplexity_LongBench/results/dropout_meeting/dropout_task_breakdown_16k.csv

@@ -1,18 +1,37 @@
 #!/usr/bin/env python3
-"""Celerity LongBench BEST-reference gold-answer perplexity (HF/Hyperstack).
+"""Celerity LongBench attention-layer-skipping benchmark.
 
-Best-reference mode: score all distinct nonempty references independently
-using longbench_perplexity.answer_conditional_ppl (unchanged), and select
-the reference with minimum mean NLL per answer token for each example.
-Store all candidate scores and selected reference IDs.
+Evaluates inference-time skipping of self-attention operations in the final
+transformer layers of converted Celerity Hugging Face models.
 
-This is teacher-forced, oracle best-reference PPL, NOT generation accuracy.
-Requires --source-manifest from the original 4K A6000 campaign to freeze
-model revisions, dataset revision and exact 80 LongBench examples.
-The unchanged v2 script remains the canonical FIRST-reference evaluator.
+Preserves feed-forward networks and residual connections while bypassing
+selected attention operations.
 
-Example (show frozen 8K selection without evaluating models):
-  python benchmark_celerity_longbench_v3.py --source-manifest experiments/celerity_all_4k_a6000_bf16/manifest.json --min-trained-context 8192 --context-mode common --common-context 8192 --reference-policy best --limit-models 0 --dtype bfloat16 --output-dir results/celerity_all_8k_bestref_bf16 --list-only
+Uses the canonical LongBench answer-conditional perplexity scorer with
+best-reference selection (minimum mean NLL/token per example).
+
+Completed attention-skipping campaign:
+  Models: 271M (13 layers), 504M (17 layers), 906M (23 layers)
+  Attention dropout: 0.0, 0.2-ILD, 0.4-ILD, 0.8-ILD
+  Training context: 8192 tokens
+  Evaluation context: 8192 tokens
+  Precision: BF16
+  Dataset: 16 LongBench tasks, 15 examples per task
+  Total: 224 successful model evaluations
+
+Attention operations are skipped progressively from the final transformer
+layer backwards, using --num-skipped.
+
+Evaluation outputs include perplexity, NLL, timing, memory statistics,
+and the indices of skipped attention layers.
+
+Frozen campaign manifest:
+  experiments/attention_skip_8k_20tpp/manifest.json
+
+Campaign execution:
+  bash run_attention_skip_8k.sh
+
+This evaluates teacher-forced answer perplexity, not generation accuracy.
 """
 from __future__ import annotations
 

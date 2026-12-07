@@ -27,4 +27,4 @@ venv_lb/
 *.safetensors
 
 # Evaluation output
-results/
+# Results are intentionally tracked for reproducibility
