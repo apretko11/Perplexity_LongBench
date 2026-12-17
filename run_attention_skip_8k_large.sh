@@ -11,10 +11,15 @@ export HF_HUB_CACHE="$PWD/.cache/attention_skip_8k_20tpp_large"
 # Support validation on a CPU-only laptop.
 EXTRA_ARGS=()
 LIST_ONLY=0
+MAX_SKIP=40
 
 case "${1:-}" in
     "")
-        OUT="results/attention_skip_8k_20tpp_large"
+        OUT="results/attention_skip_8k_20tpp_large_chunked_softmax"
+        ;;
+    --pilot)
+        OUT="results/attention_skip_8k_20tpp_large_chunked_softmax"
+        MAX_SKIP=0
         ;;
     --list-only)
         LIST_ONLY=1
@@ -23,7 +28,7 @@ case "${1:-}" in
         trap 'rm -rf -- "$OUT"' EXIT
         ;;
     *)
-        echo "Usage: $0 [--list-only]"
+        echo "Usage: $0 [--list-only|--pilot]"
         exit 1
         ;;
 esac
@@ -38,7 +43,7 @@ echo "Output directory: $OUT"
 echo "HF cache: $HF_HUB_CACHE"
 echo "List-only mode: $LIST_ONLY"
 
-for skip in $(seq 0 40); do
+for skip in $(seq 0 "$MAX_SKIP"); do
 
     if (( skip <= 30 )); then
         SOURCE="$MANIFEST"
@@ -73,6 +78,7 @@ for skip in $(seq 0 40); do
         --limit-models 0 \
         --order name \
         --dtype bfloat16 \
+        --chunk-attention-softmax \
         --device cuda \
         --num-skipped "$skip" \
         --output-dir "$OUT/$TAG" \
@@ -113,6 +119,7 @@ for skip in range(41):
     assert manifest["settings"]["common_context"] == 8192
     assert manifest["settings"]["reference_policy"] == "best"
     assert manifest["settings"]["dtype"] == "bfloat16"
+    assert manifest["settings"]["attention_softmax"] == "fp32_per_head_inplace_v1"
 
     for key in (
         "longbench_revision",
@@ -149,7 +156,11 @@ PY
 
 else
 
-    echo "ALL LARGER-MODEL ATTENTION SKIPPING EVALUATIONS COMPLETED"
+    if (( MAX_SKIP == 0 )); then
+        echo "ALL SIX BASELINE PILOT EVALUATIONS COMPLETED"
+    else
+        echo "ALL LARGER-MODEL ATTENTION SKIPPING EVALUATIONS COMPLETED"
+    fi
 
 fi
 

@@ -68,6 +68,11 @@ from attention_skip import (
     skip_last_attentions,
 )
 
+from celerity_chunked_softmax import (
+    IMPLEMENTATION as CHUNKED_SOFTMAX_IMPLEMENTATION,
+    enable_chunked_softmax,
+)
+
 OWNER = "adpretko"
 PREFIX = f"{OWNER}/celerity-"
 DATASET = "THUDM/LongBench"
@@ -165,6 +170,9 @@ def settings(args) -> dict:
     }
     # Only scientific configuration belongs in the frozen manifest. A pilot's
     # --max-run-models is intentionally NOT recorded, so it can be resumed.
+    if getattr(args, "chunk_attention_softmax", False):
+        cfg["attention_softmax"] = CHUNKED_SOFTMAX_IMPLEMENTATION
+
     minimum = getattr(args, "min_trained_context", 0)
     if minimum:
         cfg["min_trained_context"] = minimum
@@ -443,7 +451,12 @@ def save_summary(out: Path, result: dict) -> None:
             row = json.loads(line)
             latest[row["model"]] = row
     with (out / "summary.csv").open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=SUMMARY_FIELDS, extrasaction="ignore")
+        fields = list(SUMMARY_FIELDS)
+        if any("attention_softmax" in r for r in latest.values()):
+            fields.append("attention_softmax")
+        writer = csv.DictWriter(
+            f, fieldnames=fields, extrasaction="ignore"
+        )
         writer.writeheader()
         writer.writerows(latest.values())
 
@@ -461,6 +474,8 @@ def completed_models(out: Path, manifest: dict) -> set[str]:
         repo for repo, row in latest.items()
         if row.get("status") == "ok" and repo in specs and
            row.get("model_revision") == specs[repo]["revision"] and
+           row.get("attention_softmax") ==
+           manifest["settings"].get("attention_softmax") and
            (out / "examples" / (repo.split("/", 1)[1] + ".jsonl")).is_file()
     }
 
@@ -468,6 +483,8 @@ def completed_models(out: Path, manifest: dict) -> set[str]:
 def run_one(spec: dict, cases: list[dict], args, out: Path) -> dict:
     ctx = effective_context(spec, args)
     row = base_row(spec, ctx, args.num_skipped)
+    if getattr(args, "chunk_attention_softmax", False):
+        row["attention_softmax"] = CHUNKED_SOFTMAX_IMPLEMENTATION
     if args.answer_stride >= ctx:
         raise ValueError("--answer-stride must be < effective context length")
     name = spec["model"].split("/", 1)[1]
@@ -495,6 +512,16 @@ def run_one(spec: dict, cases: list[dict], args, out: Path) -> dict:
             lm, tok, digest = load_model(spec, args.dtype, args.device)
 
         lm.config.use_cache = False
+
+        if getattr(args, "chunk_attention_softmax", False):
+            count = enable_chunked_softmax(lm)
+            print(
+                f"    attention softmax: "
+                f"{CHUNKED_SOFTMAX_IMPLEMENTATION}; "
+                f"patched {count} layers",
+                flush=True,
+            )
+
         num_layers = len(get_attention_layers(lm))
         skipped_indices = skip_last_attentions(
             lm,
@@ -635,6 +662,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--model-cache-parent", type=Path, default=Path(".cache/celerity_models"),
         help="Folder to hold per-model disposable caches (only new subfolders are deleted)",
+    )
+    p.add_argument(
+        "--chunk-attention-softmax",
+        action="store_true",
+        help="Use memory-efficient per-head FP32 attention softmax",
     )
     args = p.parse_args()
 
